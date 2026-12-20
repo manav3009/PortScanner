@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PortScanner Pro | Network Recon &amp; Service Fingerprinting</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #0b111e; color: #e2e8f0; }
+    .card-soc { background: #11192b; border: 1px solid #24324f; border-radius: 0.65rem; }
+    .code-banner { background: #070b14; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 0.8rem; }
+  </style>
+</head>
+<body class="py-4">
+<div class="container" style="max-width: 1080px;">
+  <div class="card-soc p-4 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <h4 class="fw-bold text-info mb-1">PortScanner Pro</h4>
+      <p class="small text-secondary mb-0">Multithreaded TCP Scanner, Active Banner Grabber, TLS Inspector &amp; Service Version Fingerprinter</p>
+    </div>
+    <span class="badge bg-info-subtle text-info border border-info">Authorized Testing Only</span>
+  </div>
+
+  <div class="card-soc p-4 mb-4">
+    <div class="row g-3 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small text-secondary">Target Host / IP</label>
+        <input type="text" id="target" class="form-control form-control-sm" value="scanme.nmap.org" placeholder="e.g. scanme.nmap.org or 127.0.0.1">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-secondary">Scan Preset</label>
+        <select id="preset" class="form-select form-select-sm" onchange="toggleCustomRange()">
+          <option value="top20" selected>Top 20 Common Ports (Fast)</option>
+          <option value="custom">Custom Range (Max 1024)</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-none" id="range-box">
+        <label class="form-label small text-secondary">Range (Start-End)</label>
+        <div class="d-flex gap-1">
+          <input type="number" id="start_port" class="form-control form-control-sm" value="1" min="1" max="65535">
+          <input type="number" id="end_port" class="form-control form-control-sm" value="100" min="1" max="65535">
+        </div>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-secondary">Threads</label>
+        <input type="number" id="threads" class="form-control form-control-sm" value="100" min="10" max="200">
+      </div>
+      <div class="col-md-3 d-grid">
+        <button id="scan-btn" class="btn btn-sm btn-info fw-semibold" onclick="runScan()">Start Multithreaded Scan</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="summary-bar" class="row g-3 mb-4 d-none">
+    <div class="col-6 col-md-3"><div class="card-soc p-3"><small class="text-secondary d-block">Target IP</small><strong id="m-ip">-</strong></div></div>
+    <div class="col-6 col-md-3"><div class="card-soc p-3"><small class="text-secondary d-block">Open / Scanned</small><strong id="m-open" class="text-success">-</strong></div></div>
+    <div class="col-6 col-md-3"><div class="card-soc p-3"><small class="text-secondary d-block">Duration</small><strong id="m-time" class="text-info">-</strong></div></div>
+    <div class="col-6 col-md-3"><div class="card-soc p-3"><small class="text-secondary d-block">Throughput</small><strong id="m-rate" class="text-warning">-</strong></div></div>
+  </div>
+
+  <div class="card-soc">
+    <div class="p-3 border-bottom border-secondary-subtle d-flex justify-content-between align-items-center">
+      <span class="fw-semibold">Scan Results &amp; Service Fingerprints</span>
+      <div class="d-flex gap-2">
+        <button id="btn-json" class="btn btn-sm btn-outline-secondary d-none" onclick="downloadJson()">Export JSON</button>
+        <button id="btn-html" class="btn btn-sm btn-outline-info d-none" onclick="downloadHtml()">Export HTML</button>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-dark table-hover table-sm mb-0 align-middle">
+        <thead><tr><th>Port</th><th>Service</th><th>Detected Version</th><th>RTT</th><th>Risk</th><th>Banner / TLS Info</th></tr></thead>
+        <tbody id="results-body">
+          <tr><td colspan="6" class="text-center text-secondary py-4">Run a scan on an authorized target (e.g., <code>scanme.nmap.org</code> or <code>127.0.0.1</code>) to see live results.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+let lastReport = null;
+function toggleCustomRange() {
+  document.getElementById("range-box").classList.toggle("d-none", document.getElementById("preset").value !== "custom");
+}
+function esc(s) {
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+async function runScan() {
+  const btn = document.getElementById("scan-btn");
+  const tbody = document.getElementById("results-body");
+  btn.disabled = true;
+  btn.textContent = "Scanning...";
+  tbody.innerHTML = '<tr><td colspan="6" class="text-center text-info py-4">Running multithreaded TCP probes &amp; banner grabbing...</td></tr>';
+  try {
+    const resp = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target: document.getElementById("target").value,
+        preset: document.getElementById("preset").value,
+        start_port: parseInt(document.getElementById("start_port").value, 10),
+        end_port: parseInt(document.getElementById("end_port").value, 10),
+        threads: parseInt(document.getElementById("threads").value, 10),
+      })
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "Scan failed");
+    lastReport = data;
+    document.getElementById("summary-bar").classList.remove("d-none");
+    document.getElementById("m-ip").textContent = data.target_ip;
+    document.getElementById("m-open").textContent = `${data.open_ports_count} / ${data.ports_scanned}`;
+    document.getElementById("m-time").textContent = `${data.elapsed_seconds}s`;
+    document.getElementById("m-rate").textContent = `${data.throughput_ports_per_sec} ports/s`;
+    document.getElementById("btn-json").classList.remove("d-none");
+    document.getElementById("btn-html").classList.remove("d-none");
+
+    if (!data.findings.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-secondary py-4">No open TCP ports detected in range.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.findings.map(f => {
+      const tls = f.tls_info && f.tls_info.tls_version ? ` <span class="badge bg-secondary">${esc(f.tls_info.tls_version)} ${esc(f.tls_info.subject_cn || "")}</span>` : "";
+      const riskCls = f.risk_level === "Critical" ? "bg-danger" : f.risk_level === "High" ? "bg-warning text-dark" : f.risk_level === "Medium" ? "bg-info text-dark" : "bg-secondary";
+      return `<tr>
+        <td><strong>${f.port}/tcp</strong></td>
+        <td>${esc(f.service)}</td>
+        <td class="text-info">${esc(f.version)}</td>
+        <td><small>${f.rtt_ms} ms</small></td>
+        <td><span class="badge ${riskCls}" title="${esc(f.risk_note)}">${esc(f.risk_level)}</span></td>
+        <td><span class="code-banner">${esc(f.banner)}</span>${tls}</td>
+      </tr>`;
+    }).join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">${esc(err.message)}</td></tr>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Start Multithreaded Scan";
+  }
+}
+function downloadJson() {
+  if (!lastReport) return;
+  const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `scan_${lastReport.target_host}.json`;
+  a.click();
+}
+async function downloadHtml() {
+  if (!lastReport) return;
+  const resp = await fetch("/api/export/html", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(lastReport)
+  });
+  const blob = await resp.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "portscanner_report.html";
+  a.click();
+}
+</script>
+</body>
+</html>
